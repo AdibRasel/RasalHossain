@@ -334,110 +334,293 @@ function inView(selector, callback) {
   /* =========================================
      Hero Canvas — Stars & Shooting Stars
      ========================================= */
-  function initHeroCanvas() {
+ /* =========================================
+   Optimized Hero Canvas — Stars & Shooting Stars
+   Low CPU / GPU usage
+   ========================================= */
+
+function initHeroCanvas() {
     const canvas = document.getElementById('hero-canvas');
+
     if (!canvas || prefersReducedMotion) return;
-    const ctx = canvas.getContext('2d');
-    let running = true;
+
+    const ctx = canvas.getContext('2d', {
+        alpha: true,
+        desynchronized: true
+    });
+
+    if (!ctx) return;
+
+    const MAX_DPR = 1.25;
+    const FPS = 30;
+    const FRAME_INTERVAL = 1000 / FPS;
+
+    let width = 0;
+    let height = 0;
+    let dpr = 1;
+    let running = false;
+    let rafId = null;
+    let lastFrameTime = 0;
+    let frame = 0;
 
     function resize() {
-      canvas.width = window.innerWidth;
-      canvas.height = window.innerHeight;
+        width = window.innerWidth;
+        height = window.innerHeight;
+
+        dpr = Math.min(
+            window.devicePixelRatio || 1,
+            MAX_DPR
+        );
+
+        canvas.style.width = `${width}px`;
+        canvas.style.height = `${height}px`;
+
+        canvas.width = Math.round(width * dpr);
+        canvas.height = Math.round(height * dpr);
+
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     }
+
     resize();
-    window.addEventListener('resize', resize);
 
-    // Static stars
+    let resizeTimer;
+
+    window.addEventListener('resize', () => {
+        clearTimeout(resizeTimer);
+        resizeTimer = setTimeout(resize, 150);
+    }, { passive: true });
+
+    // Reduced number of stars
     const stars = [];
-    const starCount = isTouchLike ? 80 : 150;
+
+    const starCount = isTouchLike ? 45 : 85;
+
     for (let i = 0; i < starCount; i++) {
-      stars.push({
-        x: Math.random(),
-        y: Math.random(),
-        r: Math.random() * 1.5 + 0.3,
-        op: Math.random() * 0.5 + 0.2,
-        ts: Math.random() * 0.015 + 0.005
-      });
+        stars.push({
+            x: Math.random(),
+            y: Math.random(),
+            r: Math.random() * 1.35 + 0.3,
+            op: Math.random() * 0.45 + 0.2,
+            ts: Math.random() * 0.012 + 0.004
+        });
     }
 
-    // Shooting stars
     const shootingStars = [];
+
     function createShootingStar() {
-      if (shootingStars.length >= 3) return;
-      shootingStars.push({
-        x: Math.random() * canvas.width * 0.6,
-        y: Math.random() * canvas.height * 0.4,
-        vx: Math.random() * 5 + 4,
-        vy: Math.random() * 4 + 3,
-        len: Math.random() * 100 + 60,
-        op: 0.8,
-        maxOp: Math.random() * 0.4 + 0.5
-      });
+        if (shootingStars.length >= 2) return;
+
+        shootingStars.push({
+            x: Math.random() * width * 0.6,
+            y: Math.random() * height * 0.4,
+            vx: Math.random() * 4 + 3,
+            vy: Math.random() * 3 + 2,
+            len: Math.random() * 75 + 45,
+            op: 0.7
+        });
     }
 
-    let frame = 0;
-    function draw() {
-      if (!running || document.hidden) {
-        requestAnimationFrame(draw);
-        return;
-      }
-      ctx.clearRect(0, 0, canvas.width, canvas.height);
-
-      // Background gradient — subtle cobalt radial glow
-      const grad = ctx.createRadialGradient(
-        canvas.width * 0.7, canvas.height * 0.5, 0,
-        canvas.width * 0.7, canvas.height * 0.5, canvas.width * 0.6
-      );
-      grad.addColorStop(0, 'rgba(44, 52, 128, 0.15)'); /* Cobalt */
-      grad.addColorStop(0.5, 'rgba(44, 52, 128, 0.05)');
-      grad.addColorStop(1, 'transparent');
-      ctx.fillStyle = grad;
-      ctx.fillRect(0, 0, canvas.width, canvas.height);
-
-      // Stars
-      const t = Date.now() * 0.001;
-      stars.forEach(s => {
-        const op = s.op + Math.sin(t * s.ts * 60) * 0.12;
-        ctx.beginPath();
-        ctx.arc(s.x * canvas.width, s.y * canvas.height, s.r, 0, Math.PI * 2);
-        ctx.fillStyle = `rgba(255,255,255,${Math.max(0.02, Math.min(0.3, op * 0.4))})`;
-        ctx.fill();
-      });
-
-      // Shooting stars
-      for (let i = shootingStars.length - 1; i >= 0; i--) {
-        const ss = shootingStars[i];
-        const grd = ctx.createLinearGradient(ss.x, ss.y, ss.x - ss.len * (ss.vx / 8), ss.y - ss.len * (ss.vy / 8));
-        grd.addColorStop(0, `rgba(168,199,255,${ss.op * 0.4})`);
-        grd.addColorStop(1, 'transparent');
-        ctx.beginPath();
-        ctx.moveTo(ss.x, ss.y);
-        ctx.lineTo(ss.x - ss.vx * 10, ss.y - ss.vy * 10);
-        ctx.strokeStyle = grd;
-        ctx.lineWidth = 2;
-        ctx.stroke();
-
-        ss.x += ss.vx;
-        ss.y += ss.vy;
-        ss.op -= 0.012;
-
-        if (ss.op <= 0 || ss.x > canvas.width || ss.y > canvas.height) {
-          shootingStars.splice(i, 1);
+    function scheduleDraw() {
+        if (rafId !== null || !running || document.hidden) {
+            return;
         }
-      }
 
-      frame++;
-      if (frame % 90 === 0) createShootingStar();
-      requestAnimationFrame(draw);
+        rafId = requestAnimationFrame(draw);
     }
+
+    function draw(now) {
+        rafId = null;
+
+        // Stop rendering when not visible
+        if (!running || document.hidden) return;
+
+        // Limit rendering to 30 FPS
+        if (now - lastFrameTime < FRAME_INTERVAL) {
+            scheduleDraw();
+            return;
+        }
+
+        lastFrameTime = now;
+
+        ctx.clearRect(0, 0, width, height);
+
+        // Background glow
+        const gradient = ctx.createRadialGradient(
+            width * 0.7,
+            height * 0.5,
+            0,
+            width * 0.7,
+            height * 0.5,
+            width * 0.6
+        );
+
+        gradient.addColorStop(
+            0,
+            'rgba(44, 52, 128, 0.13)'
+        );
+
+        gradient.addColorStop(
+            0.5,
+            'rgba(44, 52, 128, 0.04)'
+        );
+
+        gradient.addColorStop(1, 'transparent');
+
+        ctx.fillStyle = gradient;
+        ctx.fillRect(0, 0, width, height);
+
+        // Stars
+        const time = now * 0.001;
+
+        ctx.fillStyle = '#fff';
+
+        for (const star of stars) {
+            const opacity =
+                star.op + Math.sin(time * star.ts * 60) * 0.1;
+
+            ctx.globalAlpha = Math.max(
+                0.025,
+                Math.min(0.3, opacity * 0.4)
+            );
+
+            ctx.beginPath();
+
+            ctx.arc(
+                star.x * width,
+                star.y * height,
+                star.r,
+                0,
+                Math.PI * 2
+            );
+
+            ctx.fill();
+        }
+
+        ctx.globalAlpha = 1;
+
+        // Shooting stars
+        for (let i = shootingStars.length - 1; i >= 0; i--) {
+            const star = shootingStars[i];
+
+            const tailX =
+                star.x - star.len * (star.vx / 7);
+
+            const tailY =
+                star.y - star.len * (star.vy / 7);
+
+            const trail = ctx.createLinearGradient(
+                star.x,
+                star.y,
+                tailX,
+                tailY
+            );
+
+            trail.addColorStop(
+                0,
+                `rgba(168,199,255,${star.op * 0.4})`
+            );
+
+            trail.addColorStop(1, 'transparent');
+
+            ctx.beginPath();
+
+            ctx.moveTo(star.x, star.y);
+
+            ctx.lineTo(
+                star.x - star.vx * 9,
+                star.y - star.vy * 9
+            );
+
+            ctx.strokeStyle = trail;
+            ctx.lineWidth = 1.5;
+            ctx.stroke();
+
+            star.x += star.vx;
+            star.y += star.vy;
+            star.op -= 0.015;
+
+            if (
+                star.op <= 0 ||
+                star.x > width ||
+                star.y > height
+            ) {
+                shootingStars.splice(i, 1);
+            }
+        }
+
+        frame++;
+
+        if (frame % 105 === 0) {
+            createShootingStar();
+        }
+
+        scheduleDraw();
+    }
+
+    function start() {
+        if (running || document.hidden) return;
+
+        running = true;
+        lastFrameTime = 0;
+
+        scheduleDraw();
+    }
+
+    function stop() {
+        running = false;
+
+        if (rafId !== null) {
+            cancelAnimationFrame(rafId);
+            rafId = null;
+        }
+    }
+
+    // Observe whether Hero Canvas is visible
+    let observer = null;
+
     if ('IntersectionObserver' in window) {
-      const observer = new IntersectionObserver(entries => {
-        running = entries[0]?.isIntersecting ?? true;
-      }, { threshold: 0.01 });
-      observer.observe(canvas);
+        observer = new IntersectionObserver(entries => {
+            const visible = entries.some(
+                entry => entry.isIntersecting
+            );
+
+            if (visible) {
+                start();
+            } else {
+                stop();
+            }
+        }, {
+            threshold: 0.01
+        });
+
+        observer.observe(canvas);
+    } else {
+        start();
     }
-    draw();
-  }
+
+    // Stop animation when browser tab is hidden
+    document.addEventListener('visibilitychange', () => {
+        if (document.hidden) {
+            stop();
+        } else {
+            const rect = canvas.getBoundingClientRect();
+
+            const visible =
+                rect.bottom > 0 &&
+                rect.top < window.innerHeight;
+
+            if (!observer || visible) {
+                start();
+            }
+        }
+    });
+
+    if (!observer) {
+        start();
+    }
+}
+
+
 
   /* =========================================
      Hero cursor glow
